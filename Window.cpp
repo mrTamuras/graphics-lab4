@@ -66,3 +66,11 @@ bool Window::ProcessMessages()
 
     return true;
 }
+
+void Window::SetTitle(const wchar_t* title)
+{
+    if (hwnd != nullptr)
+    {
+        SetWindowTextW(hwnd, title);
+    }
+}

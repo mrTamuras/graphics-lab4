@@ -76,13 +76,6 @@ constexpr uint32_t NUM_FRAMES = 3;
 bool g_IsInitialized = false;
 #pragma endregion
 
-
-#pragma region DXObjects
-// Window handle.
-HWND g_hWnd;
-// Window rectangle (used to toggle fullscreen state).
-RECT g_WindowRect;
-
 // DirectX 12 Objects
 ComPtr<ID3D12Device2> g_Device;
 ComPtr<ID3D12CommandQueue> g_CommandQueue;
@@ -126,9 +119,6 @@ HANDLE g_FenceEvent;
 // Can be toggled with the V key.
 bool g_VSync = true;
 bool g_TearingSupported = false;
-// By default, use windowed mode.
-// Can be toggled with the Alt+Enter or F11
-bool g_Fullscreen = false;
 #pragma endregion
 
 struct ConstBuffer
@@ -220,50 +210,99 @@ void EnableDebugLayer()
 ComPtr<IDXGIAdapter4> GetAdapter(bool useWarp)
 {
     ComPtr<IDXGIFactory4> dxgiFactory;
+
     UINT createFactoryFlags = 0;
+
 #if defined(_DEBUG)
     createFactoryFlags = DXGI_CREATE_FACTORY_DEBUG;
 #endif
 
-    ThrowIfFailed(CreateDXGIFactory2(createFactoryFlags, IID_PPV_ARGS(&dxgiFactory)));
+    ThrowIfFailed(CreateDXGIFactory2(
+        createFactoryFlags,
+        IID_PPV_ARGS(&dxgiFactory)
+    ));
 
-
-    ComPtr<IDXGIAdapter1> dxgiAdapter1;
-    ComPtr<IDXGIAdapter4> dxgiAdapter4;
+    ComPtr<IDXGIAdapter1> adapter1;
+    ComPtr<IDXGIAdapter4> adapter4;
 
     if (useWarp)
     {
-        ThrowIfFailed(dxgiFactory->EnumWarpAdapter(IID_PPV_ARGS(&dxgiAdapter1)));
-        ThrowIfFailed(dxgiAdapter1.As(&dxgiAdapter4));
+        ThrowIfFailed(dxgiFactory->EnumWarpAdapter(
+            IID_PPV_ARGS(&adapter1)
+        ));
+
+        ThrowIfFailed(adapter1.As(&adapter4));
     }
     else
     {
         SIZE_T maxDedicatedVideoMemory = 0;
-        for (UINT i = 0; dxgiFactory->EnumAdapters1(i, &dxgiAdapter1) != DXGI_ERROR_NOT_FOUND; ++i)
-        {
-            DXGI_ADAPTER_DESC1 dxgiAdapterDesc1;
-            dxgiAdapter1->GetDesc1(&dxgiAdapterDesc1);
 
-            // Check to see if the adapter can create a D3D12 device without actually 
-            // creating it. The adapter with the largest dedicated video memory
-            // is favored.
-            if ((dxgiAdapterDesc1.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
-                SUCCEEDED(D3D12CreateDevice(dxgiAdapter1.Get(),
-                    D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), nullptr)) &&
-                dxgiAdapterDesc1.DedicatedVideoMemory > maxDedicatedVideoMemory)
+        for (UINT i = 0; ; i++)
+        {
+            adapter1.Reset();
+
+            HRESULT result = dxgiFactory->EnumAdapters1(
+                i,
+                adapter1.GetAddressOf()
+            );
+
+            if (result == DXGI_ERROR_NOT_FOUND)
             {
-                maxDedicatedVideoMemory = dxgiAdapterDesc1.DedicatedVideoMemory;
-                ThrowIfFailed(dxgiAdapter1.As(&dxgiAdapter4));
+                break;
+            }
+
+            ThrowIfFailed(result);
+
+            DXGI_ADAPTER_DESC1 desc = {};
+            ThrowIfFailed(adapter1->GetDesc1(&desc));
+
+            if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+            {
+                continue;
+            }
+
+            HRESULT deviceResult = D3D12CreateDevice(
+                adapter1.Get(),
+                D3D_FEATURE_LEVEL_12_0,
+                __uuidof(ID3D12Device),
+                nullptr
+            );
+
+            if (FAILED(deviceResult))
+            {
+                continue;
+            }
+
+            if (!adapter4 ||
+                desc.DedicatedVideoMemory > maxDedicatedVideoMemory)
+            {
+                ComPtr<IDXGIAdapter4> candidate;
+
+                if (SUCCEEDED(adapter1.As(&candidate)))
+                {
+                    adapter4 = candidate;
+                    maxDedicatedVideoMemory =
+                        desc.DedicatedVideoMemory;
+                }
             }
         }
 
-        DXGI_ADAPTER_DESC desc = {};
-        dxgiAdapter4->GetDesc(&desc);
+        if (!adapter4)
+        {
+            throw std::runtime_error(
+                "No compatible DirectX 12 adapter found"
+            );
+        }
 
-        std::wcout << desc.Description << "\n";
+        DXGI_ADAPTER_DESC desc = {};
+        ThrowIfFailed(adapter4->GetDesc(&desc));
+
+        std::wcout << L"Selected GPU: "
+            << desc.Description
+            << std::endl;
     }
 
-    return dxgiAdapter4;
+    return adapter4;
 }
 
 
@@ -809,35 +848,31 @@ void CreateResources()
 }
 
 
-void Update()
+void Update(float deltaTime, Window& window)
 {
-    static uint64_t frameCounter = 0;
-    static double elapsedSeconds = 0.0;
-    static auto t0 = std::chrono::steady_clock::now();
+    static int frameCounter = 0;
+    static float elapsedSeconds = 0.0f;
 
     frameCounter++;
+    elapsedSeconds += deltaTime;
 
-    auto t1 = std::chrono::steady_clock::now();
-
-    double deltaSeconds =
-        std::chrono::duration<double>(t1 - t0).count();
-
-    t0 = t1;
-
-    elapsedSeconds += deltaSeconds;
-
-    if (elapsedSeconds > 1.0)
+    if (elapsedSeconds >= 1.0f)
     {
-        wchar_t buffer[500];
+        wchar_t buffer[100];
 
-        auto fps = frameCounter / elapsedSeconds;
+        float fps = frameCounter / elapsedSeconds;
 
-        swprintf_s(buffer, 500, L"Game FPS: %f\n", fps);
+        swprintf_s(
+            buffer,
+            100,
+            L"Game FPS: %.2f",
+            fps
+        );
 
-        SetWindowText(g_hWnd, buffer);
+        window.SetTitle(buffer);
 
         frameCounter = 0;
-        elapsedSeconds = 0.0;
+        elapsedSeconds = 0.0f;
     }
 }
 
@@ -1028,59 +1063,12 @@ void Resize(uint32_t width, uint32_t height)
 
         g_Viewport.Width = (float)g_ClientWidth;
         g_Viewport.Height = (float)g_ClientHeight;
+
+        std::cout << "Viewport: "
+            << g_Viewport.Width << " x "
+            << g_Viewport.Height << std::endl;
     }
 }
-
-
-void SetFullscreen(bool fullscreen)
-{
-    if (g_Fullscreen != fullscreen)
-    {
-        g_Fullscreen = fullscreen;
-
-        if (g_Fullscreen) // Switching to fullscreen.
-        {
-            // Store the current window dimensions so they can be restored 
-            // when switching out of fullscreen state.
-            ::GetWindowRect(g_hWnd, &g_WindowRect);
-            // Set the window style to a borderless window so the client area fills
-            // the entire screen.
-            UINT windowStyle = WS_OVERLAPPEDWINDOW & ~(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-
-            ::SetWindowLongW(g_hWnd, GWL_STYLE, windowStyle);
-            // Query the name of the nearest display device for the window.
-            // This is required to set the fullscreen dimensions of the window
-            // when using a multi-monitor setup.
-            HMONITOR hMonitor = ::MonitorFromWindow(g_hWnd, MONITOR_DEFAULTTONEAREST);
-            MONITORINFOEX monitorInfo = {};
-            monitorInfo.cbSize = sizeof(MONITORINFOEX);
-            ::GetMonitorInfo(hMonitor, &monitorInfo);
-            ::SetWindowPos(g_hWnd, HWND_TOP,
-                monitorInfo.rcMonitor.left,
-                monitorInfo.rcMonitor.top,
-                monitorInfo.rcMonitor.right - monitorInfo.rcMonitor.left,
-                monitorInfo.rcMonitor.bottom - monitorInfo.rcMonitor.top,
-                SWP_FRAMECHANGED | SWP_NOACTIVATE);
-
-            ::ShowWindow(g_hWnd, SW_MAXIMIZE);
-        }
-        else
-        {
-            // Restore all the window decorators.
-            ::SetWindowLong(g_hWnd, GWL_STYLE, WS_OVERLAPPEDWINDOW);
-
-            ::SetWindowPos(g_hWnd, HWND_NOTOPMOST,
-                g_WindowRect.left,
-                g_WindowRect.top,
-                g_WindowRect.right - g_WindowRect.left,
-                g_WindowRect.bottom - g_WindowRect.top,
-                SWP_FRAMECHANGED | SWP_NOACTIVATE);
-
-            ::ShowWindow(g_hWnd, SW_NORMAL);
-        }
-    }
-}
-
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT umessage, WPARAM wparam, LPARAM lparam)
 {
@@ -1094,6 +1082,22 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT umessage, WPARAM wparam, LPARAM lparam)
 
     switch (umessage)
     {
+
+    case WM_KILLFOCUS:
+    {
+        bool wasWPressed = inputDevice.IsKeyDown(Keys::W);
+
+        inputDevice.ClearState();
+
+        std::cout << "Focus lost. W pressed: "
+            << wasWPressed
+            << " -> "
+            << inputDevice.IsKeyDown(Keys::W)
+            << std::endl;
+
+        return 0;
+    }
+
         // Check if the window is being destroyed.
     case WM_DESTROY:
     case WM_CLOSE:
@@ -1106,7 +1110,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT umessage, WPARAM wparam, LPARAM lparam)
     {
         std::cout << "Width " << LOWORD(lparam) << " Height " << HIWORD(lparam) << std::endl;
         RECT clientRect = {};
-        ::GetClientRect(g_hWnd, &clientRect);
+        ::GetClientRect(hwnd, &clientRect);
 
         int width = clientRect.right - clientRect.left;
         int height = clientRect.bottom - clientRect.top;
@@ -1164,15 +1168,12 @@ bool Game::Initialize()
         return false;
     }
 
-    g_hWnd = window.GetHandle();
+    HWND hwnd = window.GetHandle();
 
-    if (!inputDevice.Initialize(g_hWnd))
+    if (!inputDevice.Initialize(hwnd))
     {
         return false;
     }
-
-    GetWindowRect(g_hWnd, &g_WindowRect);
-
 
     EnableDebugLayer();
     g_TearingSupported = CheckTearingSupport();
@@ -1183,7 +1184,7 @@ bool Game::Initialize()
 
     g_CommandQueue = CreateCommandQueue(g_Device, D3D12_COMMAND_LIST_TYPE_DIRECT);
 
-    g_SwapChain = CreateSwapChain(g_hWnd, g_CommandQueue, g_ClientWidth, g_ClientHeight);
+    g_SwapChain = CreateSwapChain(hwnd, g_CommandQueue, g_ClientWidth, g_ClientHeight);
 
     g_CurrentBackBufferIndex = g_SwapChain->GetCurrentBackBufferIndex();
 
@@ -1215,8 +1216,8 @@ bool Game::Initialize()
     g_IsInitialized = true;
 
     window.Show();
-    SetForegroundWindow(g_hWnd);
-    SetFocus(g_hWnd);
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
     ShowCursor(true);
 
     for (int i = 0; i < components.size(); i++)
@@ -1229,25 +1230,21 @@ bool Game::Initialize()
 
 void Game::MainLoop()
 {
-    auto previousTime = std::chrono::steady_clock::now();
+    timer.Reset();
 
     while (window.ProcessMessages())
     {
-        auto currentTime = std::chrono::steady_clock::now();
-
-        float deltaTime =
-            std::chrono::duration<float>(
-                currentTime - previousTime).count();
-
-        previousTime = currentTime;
-
         WaitForFenceValue(
             g_Fence,
             g_FrameFenceValues[g_CurrentBackBufferIndex],
             g_FenceEvent
         );
 
-        Update();
+        timer.Tick();
+
+        float deltaTime = timer.DeltaTime();
+
+        Update(deltaTime, window);
 
         for (int i = 0; i < components.size(); i++)
         {
@@ -1267,7 +1264,17 @@ void Game::Shutdown()
         components[i]->DestroyResources();
     }
 
-    ::CloseHandle(g_FenceEvent);
+    if (waitableObject != nullptr)
+    {
+        ::CloseHandle(waitableObject);
+        waitableObject = nullptr;
+    }
+
+    if (g_FenceEvent != nullptr)
+    {
+        ::CloseHandle(g_FenceEvent);
+        g_FenceEvent = nullptr;
+    }
 }
 
 int Game::Run()

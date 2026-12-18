@@ -12,4 +12,6 @@ public:
     void Show();
     HWND GetHandle() const;
     bool ProcessMessages();
+
+    void SetTitle(const wchar_t* title);
 };

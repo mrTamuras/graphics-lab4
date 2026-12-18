@@ -3,11 +3,14 @@
 #include <vector>
 #include "Window.h"
 #include "GameComponent.h"
+#include "GameTimer.h"
 
 class Game
 {
 private:
     Window window;
+
+    GameTimer timer;
 
     std::vector<GameComponent*> components;
 

@@ -24,6 +24,8 @@ namespace gfw
         void RemovePressedKey(Keys key);
         bool IsKeyDown(Keys key);
 
+        void ClearState();
+
         void ProcessRawInput(LPARAM lParam);
         void OnKeyDown(const RAWKEYBOARD& keyboard);
         void OnMouseMove(const RAWMOUSE& mouse);

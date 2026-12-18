@@ -16,19 +16,23 @@ struct PSInput
     float4 Position : SV_POSITION;
     float4 Color : COLOR;
     float3 Normal : NORMAL;
+    float3 WorldPosition : TEXCOORD0;
 };
 
 PSInput VSMain(VSInput input)
 {
     PSInput output;
 
-    output.Position = mul(
-        float4(input.Position, 1.0f), WVP);
+    float4 position = float4(input.Position, 1.0f);
 
-    output.Color = input.Color;
+    output.Position = mul(position, WVP);
+
+    output.WorldPosition = mul(position, World).xyz;
 
     output.Normal = mul(
         float4(input.Normal, 0.0f), World).xyz;
+
+    output.Color = input.Color;
 
     return output;
 }
@@ -40,14 +44,36 @@ float4 PSMain(PSInput input) : SV_TARGET
     float3 lightDirection =
         normalize(float3(1.0f, 1.0f, 1.0f));
 
+    float3 cameraPosition =
+        float3(0.0f, 0.0f, 2.5f);
+
+    float3 viewDirection =
+        normalize(cameraPosition - input.WorldPosition);
+
+    // Фоновое освещение
     float ambient = 0.2f;
 
+    // Диффузное освещение
     float diffuse = max(
         dot(normal, lightDirection), 0.0f);
 
-    float lighting = ambient + diffuse * 0.8f;
+    // Зеркальное освещение
+    float specular = 0.0f;
 
-    return float4(
-        input.Color.rgb * lighting,
-        input.Color.a);
+    if (diffuse > 0.0f)
+    {
+        float3 reflectDirection =
+            reflect(-lightDirection, normal);
+
+        specular = pow(
+            max(dot(reflectDirection, viewDirection), 0.0f),
+            16.0f);
+    }
+
+    // Итоговое освещение
+    float3 color =
+        input.Color.rgb * (ambient + 0.6f * diffuse)
+        + float3(1.0f, 1.0f, 1.0f) * 0.6f * specular;
+
+    return float4(saturate(color), input.Color.a);
 }

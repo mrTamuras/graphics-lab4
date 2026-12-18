@@ -12,6 +12,8 @@ add_executable(Lesson01
     Game.h
     Game.cpp
     GameComponent.h
+    GameTimer.h
+    GameTimer.cpp
     Window.h
     Window.cpp
     InputDevice.h
@@ -28,8 +30,16 @@ target_link_libraries(Lesson01 PRIVATE
     dxguid
 )
 
-add_custom_command(TARGET Lesson01 POST_BUILD
+add_custom_target(CopyShader ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:Lesson01>"
+
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    "${CMAKE_CURRENT_SOURCE_DIR}/MyVeryFirstShader.hlsl"
-    "$<TARGET_FILE_DIR:Lesson01>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/MyVeryFirstShader.hlsl"
+        "$<TARGET_FILE_DIR:Lesson01>/MyVeryFirstShader.hlsl"
+
+    COMMENT "Copying HLSL shader"
+    VERBATIM
 )
+
+add_dependencies(Lesson01 CopyShader)

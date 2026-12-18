@@ -122,3 +122,11 @@ bool InputDevice::IsKeyDown(Keys key)
 {
     return keys.count(key) > 0;
 }
+
+void InputDevice::ClearState()
+{
+    keys.clear();
+
+    MouseOffset = Vector2(0.0f, 0.0f);
+    MouseWheelDelta = 0;
+}
